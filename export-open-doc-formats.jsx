@@ -24,6 +24,13 @@
   var pageCount = doc.pages.length;
   var settings = readOptionalSettingsCsv(baseFolder, docName, safeDocName);
   var exportPlan = buildExportPlan(doc, settings.pageRows);
+  var binderPlan;
+  try {
+    binderPlan = buildBinderPlan(settings.binderRows || [], pageCount, safeDocName);
+  } catch (err) {
+    alert("Invalid binder settings:\n" + err);
+    return;
+  }
   var partialExport = hasPrefixSkippedPages(settings.pageRows, pageCount);
   var partialArchiveRoot = null;
   var partialArchiveChecked = {};
@@ -36,7 +43,7 @@
     return;
   }
 
-  if (!confirmStart(exportRoot, exportPlan, formatList, pageCount, settings.settingsFileName)) {
+  if (!confirmStart(exportRoot, exportPlan, formatList, pageCount, settings.settingsFileName, binderPlan)) {
     return;
   }
 
@@ -50,6 +57,8 @@
   var folderPng = (settings.enabledFormats.PNG150 || settings.enabledFormats.PNG300)
     ? ensureFolder(exportRoot, "PNG")
     : null;
+
+  var folderBinders = binderPlan.length ? ensureFolder(exportRoot, "BINDERS") : null;
 
   var printPreset = getPdfPreset("PRINT");
   var bleedPreset = getPdfPreset("PRINT_BLEED");
@@ -104,7 +113,15 @@
       exportedPages++;
     }
 
-    showCompletionDialog(exportRoot, exportedPages, pageCount, formatList.length);
+    for (var b = 0; b < binderPlan.length; b++) {
+      var binder = binderPlan[b];
+      var binderFile = new File(folderBinders.fsName + "/" + binder.fileName + ".pdf");
+      archiveOverwrittenFile(binderFile, folderBinders.name);
+      app.pdfExportPreferences.pageRange = binder.pageRange;
+      doc.exportFile(ExportFormat.PDF_TYPE, binderFile, false, printPreset);
+    }
+
+    showCompletionDialog(exportRoot, exportedPages, pageCount, formatList.length, binderPlan.length);
   } catch (err) {
     alert("Export failed:\n" + err);
   } finally {
@@ -399,7 +416,7 @@
   }
 
   function parseSettingsRow(line) {
-    var fields = parseCsvFields(line, 2);
+    var fields = parseCsvFields(line, 4);
     return {
       rawFields: fields,
       suffixValue: fields[0],
@@ -410,31 +427,42 @@
   function extractGlobalFormatSettings(rows) {
     var result = {
       pageRows: rows,
+      binderRows: [],
       enabledFormats: getDefaultEnabledFormats(),
       settingsFileName: "(none)"
     };
-    var lastIndex = findLastNonEmptyRowIndex(rows);
-    if (lastIndex === -1) {
-      return result;
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].rawFields[0].toUpperCase() === "FORMATS") {
+        result.enabledFormats = parseGlobalFormats(rows[i].rawFields[1]);
+        result.pageRows = rows.slice(0, i);
+        result.binderRows = rows.slice(i + 1);
+        break;
+      }
     }
-
-    var lastRow = rows[lastIndex];
-    if (lastRow.rawFields[0].toUpperCase() !== "FORMATS") {
-      return result;
-    }
-
-    result.enabledFormats = parseGlobalFormats(lastRow.rawFields[1]);
-    result.pageRows = rows.slice(0, lastIndex);
     return result;
   }
 
-  function findLastNonEmptyRowIndex(rows) {
-    for (var i = rows.length - 1; i >= 0; i--) {
-      if (rows[i].rawFields[0] !== "" || rows[i].rawFields[1] !== "") {
-        return i;
+  function buildBinderPlan(rows, totalPages, safeBaseName) {
+    var plan = [];
+    var names = {};
+    for (var i = 0; i < rows.length; i++) {
+      var fields = rows[i].rawFields;
+      if (fields.join("") === "" || fields[0].charAt(0) === "#" || fields[0].charAt(0) === "/") continue;
+      if (!fields[0] || !fields[1]) throw new Error("Binder row " + (i + 1) + " needs a name and page numbers.");
+      var pages = fields[1].split(/\s+/);
+      for (var j = 0; j < pages.length; j++) {
+        if (!/^[1-9][0-9]*$/.test(pages[j]) || Number(pages[j]) > totalPages) {
+          throw new Error("Invalid page '" + pages[j] + "' for binder '" + fields[0] + "'. Use document page positions from 1 to " + totalPages + ".");
+        }
+        pages[j] = "+" + pages[j];
       }
+      var filename = (fields[2].toLowerCase() === "no_prefix" ? "" : safeBaseName + "-") + toSafeName(fields[0]);
+      var key = "$" + filename.toLowerCase();
+      if (names[key]) throw new Error("Duplicate binder filename: " + filename + ".pdf");
+      names[key] = true;
+      plan.push({ fileName: filename, pageRange: pages.join(",") });
     }
-    return -1;
+    return plan;
   }
 
   function getDefaultEnabledFormats() {
@@ -637,7 +665,7 @@
     return Math.round(value);
   }
 
-  function confirmStart(outFolder, plan, formats, totalPages, settingsFileName) {
+  function confirmStart(outFolder, plan, formats, totalPages, settingsFileName, binders) {
     var win = new Window("dialog", "Confirm Export");
     win.orientation = "column";
     win.alignChildren = "fill";
@@ -647,6 +675,7 @@
     intro += "Pages to export: " + plan.length + " of " + totalPages + "\n";
     intro += "Page suffixes: " + buildPagePreview(plan) + "\n\n";
     intro += "Formats:\n- " + formats.join("\n- ");
+    intro += "\n\nBinder PDFs: " + binders.length;
     win.add("statictext", undefined, intro, { multiline: true });
 
     var btns = win.add("group");
@@ -689,13 +718,14 @@
     return win.show() === 1;
   }
 
-  function showCompletionDialog(outFolder, exportedPages, totalPages, formatCount) {
+  function showCompletionDialog(outFolder, exportedPages, totalPages, formatCount, binderCount) {
     var win = new Window("dialog", "Export Complete");
     win.orientation = "column";
     win.alignChildren = "fill";
 
     var msg = "Pages exported: " + exportedPages + " of " + totalPages + "\n";
-    msg += "Formats per page: " + formatCount + "\n\n";
+    msg += "Formats per page: " + formatCount + "\n";
+    msg += "Binder PDFs: " + binderCount + "\n\n";
     msg += "Output folder:\n" + outFolder.fsName;
     win.add("statictext", undefined, msg, { multiline: true });
 

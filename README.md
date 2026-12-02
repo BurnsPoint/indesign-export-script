@@ -16,6 +16,7 @@ Exports are written next to the INDD file (or Desktop if the document is unsaved
 - `_exports/{Document Name}/NOBLEED/`
 - `_exports/{Document Name}/BLEED/`
 - `_exports/{Document Name}/WEB/`
+- `_exports/{Document Name}/BINDERS/` (when binder rows are present)
 - `_exports/{Document Name}/PNG/` (contains both `PNG@150` and `PNG@300`)
 
 Only the folders for enabled export formats are created. The `PNG` folder is created if either `PNG150` or `PNG300` is enabled.
@@ -73,7 +74,7 @@ Example output:
 If the CSV file is missing, all pages export with default page-number suffixes.
 
 ## Optional Global Format Row
-The final non-empty CSV row can be used to set formats for the whole export:
+A `FORMATS` CSV row can be used to set formats for the whole export. Place it after the page settings and before any binder rows:
 - `FORMATS,NOBLEED|WEB|PNG300`
 
 Accepted format tokens:
@@ -85,11 +86,23 @@ Accepted format tokens:
 
 If the `FORMATS,...` row is missing, the default is all formats.
 
+## Multi-page Binder PDFs
+
+Add one row per binder beneath the `FORMATS` row. Column 1 is the binder name, column 2 contains space-separated document page positions in the desired order, and optional column 3 can be `no_prefix`:
+
+```csv
+FORMATS,NOBLEED
+northwest-staging,2 1 3,no_prefix
+interim_plan,1 9 16 24
+```
+
+These produce `BINDERS/northwest-staging.pdf` and `BINDERS/{Document Name}-interim_plan.pdf`. Binder PDFs use the `PRINT` preset (the same as NOBLEED), regardless of the enabled per-page formats. Page positions start at 1 and refer to the document physical page order, even when page labels differ. Binder pages can include pages skipped from individual exports. Empty rows and rows whose names start with `#` or `/` are ignored. Column 4 is reserved and does not change the filename; the binder name has no automatic suffix.
+
 ## Confirmation Dialogs
 - Before export starts, a confirmation dialog shows:
   - export location
   - pages to export
-  - formats to export
+  - formats and binder count to export
 - Choose `Continue` to proceed or `Cancel` to stop.
 - Choose `Create Dummy CSV` to create `{Document Name}_indd_export_settings.csv` beside the saved INDD file. It contains one `,` row per page (default page suffix, no dimensions) and a final `FORMATS,NOBLEED|BLEED|WEB|PNG150|PNG300` row. Existing files are preserved. After creation, the dialog closes; edit the CSV and rerun the script to load it. Unsaved documents must be saved first.
 - At completion, a dialog includes an `Open Export Folder` button.
